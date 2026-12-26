@@ -20,11 +20,14 @@ Auto-shutdown is enabled for 11:00 PM Central America Standard Time.
 
 ## Status
 
-Phase 2E, verify data, is in progress.
+Phase 2E, verify data, is complete. Windows security events are arriving in `law-sentinel-lab`.
 
-- While `vm-win-lab` was stopped (deallocated), `SecurityEvent` returned no results for the last 24 hours or the last 7 days. The data collection rule showed "Needs attention" because the VM was not running and no agent heartbeat was detected.
-- `AzureActivity` returned a count of 0 for the last 24 hours. The Azure Activity connector is not confirmed yet.
-- On December 26, 2026, `vm-win-lab` was started and showed Running. A `SecurityEvent` query right after the start still returned no results for the last 24 hours. Ingestion can take about 15 to 20 minutes after the VM and agent are up.
+- Earlier on December 26, 2026, `SecurityEvent` and `Heartbeat` returned no results because `vm-win-lab` had been stopped. The data collection rule reported that the Azure Monitor Agent heartbeat was not detected.
+- `vm-win-lab` was started at 5:09 PM Central Time on December 26, 2026. The agent started about a minute later, downloaded `dcr-win-security`, and began sending data. The `AzureMonitorWindowsAgent` extension showed Provisioning succeeded. No configuration change was required.
+- By about 5:39 PM Central Time, `Heartbeat` was arriving about once a minute from `vm-win-lab` (Azure Monitor Agent 1.47.1.0).
+- `SecurityEvent` for the last 24 hours then returned 16 event IDs, including 4688, 4662, 4673, 4945, 4627, and 4624.
+- A 30-day lookback showed `Heartbeat` and `SecurityEvent` on December 13, December 14, and December 26, and none from December 15 through December 25.
+- `AzureActivity` was still a count of 0 when last checked, before this verification. The Azure Activity connector is not confirmed yet.
 
 ## Planned detections
 
