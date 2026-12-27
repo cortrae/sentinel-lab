@@ -1,10 +1,12 @@
 # Microsoft Sentinel Lab
 
+I built a Microsoft Sentinel lab that collects Windows security events and Azure Activity Logs, and I deployed four KQL detections mapped to MITRE ATT&CK.  
+All four detections alerted on controlled test activity, and I investigated and closed the four resulting incidents as Benign Positive.  
+I also identified repeated alerts caused by my rule settings and documented how I would tune them.
+
 This is a personal lab for a cybersecurity job search. It is lab work, not work experience.
 
-The goal is four KQL detections saved as Microsoft Sentinel analytics rules, one incident investigation write-up, and this README.
-
-**Current status:** Complete. All four analytics rules are deployed and enabled, the lab activity was generated on December 26, 2026, and all four detections produced alerts and incidents. The [incident investigation](incident-investigation.md) covers incident 3.
+**Status:** Complete. I generated the lab activity on December 26, 2026, and all four detections produced alerts and incidents. The [incident investigation](incident-investigation.md) explains what I checked and why I closed each incident.
 
 All times below are Central Time (CT) on December 26, 2026, unless noted otherwise.
 
@@ -21,7 +23,7 @@ Azure free trial, resource group `rg-sentinel-lab`, region West US 2.
 | `vm-win-lab-nsg` | Network security group |
 | `diag-sentinel-lab-activity` | Subscription diagnostic setting that sends Administrative activity logs to `law-sentinel-lab` |
 
-Auto-shutdown is enabled for 11:00 PM Central Time.
+I configured VM auto-shutdown for 11:00 PM Central Time.
 
 ## Architecture
 
@@ -50,7 +52,7 @@ The subscription had no diagnostic settings before `diag-sentinel-lab-activity` 
 
 ## Data collection verification
 
-Phase 2E, verify data, is complete. Windows security events are arriving in `law-sentinel-lab`.
+Before generating the lab activity, I verified that Windows security events were arriving in `law-sentinel-lab`.
 
 - Earlier on December 26, 2026, `SecurityEvent` and `Heartbeat` returned no results because `vm-win-lab` had been stopped. The data collection rule reported that the Azure Monitor Agent heartbeat was not detected.
 - `vm-win-lab` was started at 5:09 PM CT. The agent started about a minute later, downloaded `dcr-win-security`, and began sending data. The `AzureMonitorWindowsAgent` extension showed Provisioning succeeded. No configuration change was required.
@@ -62,7 +64,7 @@ Phase 2E, verify data, is complete. Windows security events are arriving in `law
 
 ### Windows events
 
-At 6:01 PM CT, a PowerShell script run through Azure Run Command on `vm-win-lab` generated the following events. The script prepared for this test is [scripts/generate-windows-events.ps1](scripts/generate-windows-events.ps1).
+At 6:01 PM CT, I ran [scripts/generate-windows-events.ps1](scripts/generate-windows-events.ps1) through Azure Run Command on `vm-win-lab`, generating the following events.
 
 | Time (CT) | Event ID | Activity |
 |---|---|---|
@@ -73,11 +75,11 @@ At 6:01 PM CT, a PowerShell script run through Azure Run Command on `vm-win-lab`
 
 The logons were local network logons (logon type 3), not RDP sessions (logon type 10). The first detection rule's name refers to RDP brute force, but that rule also matches network logons.
 
-The same 12 events were recorded in the VM Security log and were later present in `SecurityEvent` in `law-sentinel-lab`. `labtest` remains a member of local Administrators. `labadmin` was not changed.
+The same 12 events were recorded in the VM Security log and were later present in `SecurityEvent` in `law-sentinel-lab`. `labadmin` was not changed.
 
 ### NSG change
 
-A temporary inbound rule, `lab-temp-rdp-test`, was created on `vm-win-lab-nsg` at about 6:01:51 PM CT and deleted at about 6:02:06 PM CT. It was a Deny rule for TCP 3389, priority 400, limited to a single documentation-range source address. It did not open RDP.
+A temporary inbound rule, `lab-temp-rdp-test`, was created on `vm-win-lab-nsg` at 6:01:51 PM CT and deleted at 6:02:06 PM CT. It was a Deny rule for TCP 3389, priority 400, limited to a single documentation-range source address. It did not open RDP.
 
 A second temporary inbound Deny rule, `lab-temp-rdp-test-2`, was created at 6:25:32 PM CT and deleted at 6:25:44 PM CT, again for TCP 3389 from a single documentation-range source address. It did not open RDP.
 
@@ -92,7 +94,7 @@ The subscription Activity Log shows both pairs as Succeeded: **Create or Update 
 
 ## Detections and MITRE ATT&CK mappings
 
-At 6:00 PM CT, before the lab activity, four scheduled analytics rules were deployed. Sentinel Analytics showed all four as Enabled. Each rule runs every 5 minutes, looks back 24 hours, generates an alert when the number of query results is greater than 0, and creates incidents. The built-in Fusion rule, Advanced Multistage Attack Detection, was already present and was not changed.
+Before generating the lab activity, I deployed the four scheduled analytics rules with the ARM template [sentinel-analytics-rules.json](sentinel-analytics-rules.json). Deployment `CustomDeployment-20261226175957` in `rg-sentinel-lab` succeeded. It was last modified on December 26, 2026 at 6:00:02 PM CT and took about 2.9 seconds. Sentinel Analytics then showed all four rules as Enabled. As deployed, each rule runs every 5 minutes, looks back 24 hours, generates an alert when the number of query results is greater than 0, has suppression turned off, and creates incidents. The built-in Fusion rule, Advanced Multistage Attack Detection, was already present and was not changed.
 
 | # | Rule | Severity | Logic | MITRE ATT&CK | Query |
 |---|---|---|---|---|---|
@@ -116,23 +118,25 @@ The NSG detection covers creation and modification only; it does not query for d
 
 ### Alerts and incidents
 
-| Alert time (CT) | Alert | Severity | Alert entities | Incident | Incident time (CT) | Status |
+| Alert time (CT) | Alert | Severity | Alert entities | Incident | Incident time (CT) | Final incident status |
 |---|---|---|---|---|---|---|
-| 6:11:02 PM | Lab - Failed logons followed by successful logon | High | Host `vm-win-lab`; account `labtest` | 3 | 6:11:11 PM | New |
-| 6:11:07 PM | Lab - Repeated failed logons (RDP brute force) | Medium | Host `vm-win-lab`; account `labtest` | 2 | 6:11:11 PM | New |
-| 6:11:10 PM | Lab - User added to local Administrators | High | Host `vm-win-lab`; SID ending in 1000; `vm-win-lab$` | 1 | 6:11:13 PM | New |
-| 6:36:12 PM | Lab - NSG rule created or modified | Medium | Not recorded in this check | 4 | 6:36:21 PM | New |
-| 6:40:56 PM | Lab - NSG rule created or modified | Medium | Not recorded in this check | 4 | 6:36:21 PM | New |
-
-The three Windows detections kept alerting on their 5-minute schedule because each rule looks back 24 hours. The later NSG alert was grouped into incident 4.
+| 6:11:02 PM | Lab - Failed logons followed by successful logon | High | Host `vm-win-lab`; account `labtest` | 3 | 6:11:11 PM | Closed - Benign Positive |
+| 6:11:07 PM | Lab - Repeated failed logons (RDP brute force) | Medium | Host `vm-win-lab`; account `labtest` | 2 | 6:11:11 PM | Closed - Benign Positive |
+| 6:11:10 PM | Lab - User added to local Administrators | High | Host `vm-win-lab`; SID ending in 1000; `vm-win-lab$` | 1 | 6:11:13 PM | Closed - Benign Positive |
+| 6:36:12 PM | Lab - NSG rule created or modified | Medium | Not recorded in this check | 4 | 6:36:21 PM | Closed - Benign Positive |
+| 6:40:56 PM | Lab - NSG rule created or modified | Medium | Not recorded in this check | 4 | 6:36:21 PM | Closed - Benign Positive |
 
 The NSG detection matched the successful security-rule write for `lab-temp-rdp-test-2` at 6:25:32 PM CT. That write, and the matching delete, reached `AzureActivity` by the check at about 6:43 PM CT. The earlier create and delete of `lab-temp-rdp-test`, at 6:01:51 PM and 6:02:06 PM CT, were in the subscription Activity Log but had not reached `AzureActivity` by that check. The export itself was working: the diagnostic-setting writes from 5:57 PM CT were already in the table. The delay was in when the later NSG events were exported, not in a missing diagnostic setting.
 
-The Defender portal incidents page rejected the Azure account with a tenant error, so the incidents were read from the `SecurityIncident` table in Log Analytics.
+## Detection tuning finding
+
+The rules were correct, but noisy. Every 5 minutes, each rule searched the previous 24 hours, and suppression was off, so the same events triggered new alerts on every run. At about 6:43 PM CT, `SecurityAlert` contained 23 alerts, generated in about 30 minutes. The repeats continued afterward: when I captured the closed incidents, incidents 1, 2, and 3 each contained 12 alerts.
+
+I recommend setting each rule's lookback to its run frequency plus the expected ingestion delay for its data source, or enabling suppression. A shorter lookback must still allow for delayed `AzureActivity` data, and suppression can hide new activity while the rule is paused. See the [tuning recommendation](incident-investigation.md#alert-noise-and-tuning-recommendation) for details. The ARM template keeps the original settings I used for this lab.
 
 ## Investigation
 
-[Incident investigation: incident 3](incident-investigation.md) examines the failed logons followed by a successful logon and the related alerts. The activity is classified in that write-up as authorized lab activity because the Run Command script generated it. The incident's observed status was New.
+[Incident investigation](incident-investigation.md) examines the failed logons followed by a successful logon and the related alerts. I assigned all four incidents to myself, moved them to Active, added comments, and closed them as Benign Positive on December 26, 2026, because they matched the authorized tests I ran. Incidents 1, 2, and 3 are classified as "Suspicious but expected". Incident 4 is classified as "Security Testing" because the Defender portal did not offer "Suspicious but expected"; its closing note records the same reasoning.
 
 ## Evidence
 
@@ -147,13 +151,35 @@ Check the time zone shown in each screenshot before comparing it with this docum
 | [nsg-operations-in-azureactivity.png](evidence/nsg-operations-in-azureactivity.png) | NSG security-rule write and delete rows for `lab-temp-rdp-test-2` in `AzureActivity` |
 | [nsg-detection-matched.png](evidence/nsg-detection-matched.png) | NSG detection query matching the 6:25 PM CT security-rule write |
 | [alerts-including-nsg.png](evidence/alerts-including-nsg.png) | Alerts, including the NSG rule alerts |
-| [incidents-including-nsg.png](evidence/incidents-including-nsg.png) | All four incidents, each with status New |
-## Remaining steps
+| [incidents-including-nsg.png](evidence/incidents-including-nsg.png) | All four incidents when they were still New, before I worked them |
+| [incident-1-closed.png](evidence/incident-1-closed.png) | Incident 1 closed as Benign Positive - Suspicious but expected |
+| [incident-2-closed.png](evidence/incident-2-closed.png) | Incident 2 closed as Benign Positive - Suspicious but expected |
+| [incident-3-closed.png](evidence/incident-3-closed.png) | Incident 3 closed as Benign Positive - Suspicious but expected |
+| [incident-4-closed.png](evidence/incident-4-closed.png) | Incident 4 closed as Benign Positive - Security Testing |
+| [incident-4-closed-comments.png](evidence/incident-4-closed-comments.png) | Incident 4 closing note and investigation comment |
 
-- The earlier 6:01 PM and 6:02 PM CT NSG operations had still not reached `AzureActivity` at about 6:43 PM CT. That does not block the fourth detection, which matched the 6:25 PM CT write.
-- Decide whether to close the four incidents, which were observed as New.
-- Decide whether to disable or remove `labtest`, which remains a local administrator, and whether to disable the analytics rules to stop repeated lab alerts.
-- Published screenshots have the account email, caller, and subscription ID covered.
-- Delete `rg-sentinel-lab` only with confirmation.
+Screenshots have email addresses, caller identities, and subscription IDs covered.
 
-The procedure used for this lab is in [remaining-steps.md](remaining-steps.md).
+## How to reproduce
+
+Run this only on a dedicated lab VM. The Windows script creates a local account and adds it to Administrators.
+
+1. Create a resource group named `rg-sentinel-lab` with a Log Analytics workspace `law-sentinel-lab` enabled for Microsoft Sentinel, a Windows VM `vm-win-lab`, and an NSG `vm-win-lab-nsg`. Install Azure Monitor Agent and associate a data collection rule that sends Windows security events to the workspace.
+2. In **Monitor** > **Activity log** > **Export Activity Logs**, send **Administrative** logs to the workspace. Confirm that `Heartbeat` and `SecurityEvent` are receiving data.
+3. In the Azure portal, use **Deploy a custom template** to deploy [sentinel-analytics-rules.json](sentinel-analytics-rules.json) to `rg-sentinel-lab` in **Incremental** mode. Check for existing analytics rules first to avoid duplicates.
+4. On `vm-win-lab`, run [scripts/generate-windows-events.ps1](scripts/generate-windows-events.ps1) once through **Run command** > **RunPowerShellScript**. It generates network logons (logon type 3), not RDP sessions.
+5. In Azure Cloud Shell (Bash), replace `<subscription-id>` in [scripts/temporary-nsg-rule.sh](scripts/temporary-nsg-rule.sh) and run it. It creates and then removes a temporary Deny rule for TCP 3389 without changing existing rules.
+6. After several minutes, run the [verification queries](queries/verification.kql) and the four detection queries, then review the alerts and incidents in Microsoft Sentinel. Allow extra time for `AzureActivity`.
+7. After saving evidence, remove the `labtest` account, disable the analytics rules, and remove the lab resources to stop charges. Remove the subscription-level diagnostic setting separately, since it is not part of the resource group.
+
+## Lessons learned
+
+- **Verify data collection before testing detections.** Empty queries at the start were caused by the stopped VM. Starting it was enough for Azure Monitor Agent to resume sending data.
+- **Different data sources arrive at different speeds.** Windows events alerted about 10 minutes after the test. The first NSG changes were still missing from `AzureActivity` when I rechecked, while the second change had arrived. Checking the subscription Activity Log and a broad query helped me separate ingestion delay from a broken export or query.
+- **A working detection can still be noisy.** A 24-hour lookback on a 5-minute schedule repeated the same alerts. Grouping reduced the number of incidents but not the number of alerts.
+- **Check the actual event fields.** The logons were network logons, even though one rule's name refers to RDP. Naming rules after what they actually detect makes triage easier.
+- **Record the reason for closing an incident.** Matching each alert to the underlying events and writing that reasoning into the incident made the Benign Positive decision easy to review.
+
+## Cleanup
+
+After I saved the closed-incident screenshots, I removed the local `labtest` account from `vm-win-lab`. The remaining enabled local account was `labadmin`, and `labadmin` was the only member of local Administrators. I then disabled the four custom analytics rules. The built-in Fusion rule was not changed. Finally, I deleted resource group `rg-sentinel-lab`. The portal reported that the resource group was deleted, and its resource list was empty.
