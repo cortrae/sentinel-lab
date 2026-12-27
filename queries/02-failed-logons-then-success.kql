@@ -1,0 +1,33 @@
+// Lab detection 2: at least 5 failed logons followed by a successful logon
+// for the same account on the same host within 10 minutes.
+// MITRE T1078 Valid Accounts.
+let failures =
+    SecurityEvent
+    | where EventID == 4625
+    | where Computer startswith "vm-win-lab"
+    | where LogonType in (3, 8, 10)
+    | where isnotempty(TargetUserName)
+    | extend UserKey = tolower(TargetUserName)
+    | distinct TimeGenerated, Computer, UserKey, EventRecordId
+    | project FailureTime = TimeGenerated, Computer, UserKey;
+let successes =
+    SecurityEvent
+    | where EventID == 4624
+    | where Computer startswith "vm-win-lab"
+    | where LogonType in (2, 3, 8, 10)
+    | where isnotempty(TargetUserName)
+    | extend UserKey = tolower(TargetUserName)
+    | distinct TimeGenerated, Computer, UserKey, LogonType, EventRecordId
+    | project SuccessTime = TimeGenerated, Computer, UserKey, SuccessLogonType = LogonType;
+failures
+| join kind=inner successes on Computer, UserKey
+| where FailureTime < SuccessTime and FailureTime >= SuccessTime - 10m
+| summarize
+    FailedCount = count(),
+    FirstFailure = min(FailureTime),
+    LastFailure = max(FailureTime)
+    by Computer, UserKey, SuccessTime, SuccessLogonType
+| where FailedCount >= 5
+| summarize arg_min(SuccessTime, FailedCount, FirstFailure, LastFailure, SuccessLogonType) by Computer, UserKey
+| extend AccountName = UserKey, HostName = tostring(split(Computer, ".")[0])
+| project Computer, HostName, AccountName, FailedCount, FirstFailure, LastFailure, SuccessTime, SuccessLogonType

@@ -1,0 +1,28 @@
+// Lab detection 1: at least 5 failed logons for one account on one host within 10 minutes.
+// MITRE T1110 Brute Force.
+// Logon type 10 = RemoteInteractive (RDP). Types 3 and 8 = network logons,
+// including the local LogonUser simulation prepared for this lab.
+let failures =
+    SecurityEvent
+    | where EventID == 4625
+    | where Computer startswith "vm-win-lab"
+    | where LogonType in (3, 8, 10)
+    | where isnotempty(TargetUserName)
+    | extend UserKey = tolower(TargetUserName)
+    | distinct TimeGenerated, Computer, UserKey, LogonType, EventRecordId;
+let windows =
+    failures
+    | project WindowEnd = TimeGenerated, Computer, UserKey;
+failures
+| join kind=inner windows on Computer, UserKey
+| where TimeGenerated <= WindowEnd and TimeGenerated >= WindowEnd - 10m
+| summarize
+    FailedCount = count(),
+    FirstFailure = min(TimeGenerated),
+    LastFailure = max(TimeGenerated),
+    LogonTypes = make_set(LogonType)
+    by Computer, UserKey, WindowEnd
+| where FailedCount >= 5
+| summarize arg_max(FailedCount, FirstFailure, LastFailure, LogonTypes) by Computer, UserKey
+| extend AccountName = UserKey, HostName = tostring(split(Computer, ".")[0])
+| project Computer, HostName, AccountName, FailedCount, FirstFailure, LastFailure, LogonTypes

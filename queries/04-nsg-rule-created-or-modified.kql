@@ -1,0 +1,11 @@
+// Lab detection 4: successful creation or modification of an NSG or NSG rule.
+// MITRE T1562.007 Impair Defenses: Disable or Modify Cloud Firewall.
+AzureActivity
+| where ResourceGroup =~ "rg-sentinel-lab"
+| where tolower(OperationNameValue) in (
+    "microsoft.network/networksecuritygroups/securityrules/write",
+    "microsoft.network/networksecuritygroups/write")
+| where tolower(ActivityStatusValue) in ("succeeded", "success")
+| extend NsgResource = tolower(strcat(_ResourceId, " ", ResourceId, " ", tostring(Authorization_d.scope)))
+| where NsgResource contains "/networksecuritygroups/vm-win-lab-nsg" or Resource =~ "vm-win-lab-nsg"
+| distinct TimeGenerated, OperationNameValue, ActivityStatusValue, Caller, ResourceGroup, NsgResource, CorrelationId

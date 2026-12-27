@@ -1,0 +1,283 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "workspaceName": {
+      "type": "string",
+      "defaultValue": "law-sentinel-lab",
+      "allowedValues": [
+        "law-sentinel-lab"
+      ]
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2025-09-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/', 'ed6b9a1a-3e33-509b-ba26-61a26dd1cd9b')]",
+      "kind": "Scheduled",
+      "properties": {
+        "displayName": "Lab - Repeated failed logons (RDP brute force)",
+        "description": "Personal lab detection: at least 5 failed RDP or network logons for the same account and host within 10 minutes.",
+        "severity": "Medium",
+        "enabled": true,
+        "query": "// Lab detection 1: at least 5 failed logons for one account on one host within 10 minutes.\n// MITRE T1110 Brute Force.\n// Logon type 10 = RemoteInteractive (RDP). Types 3 and 8 = network logons,\n// including the local LogonUser simulation prepared for this lab.\nlet failures =\n    SecurityEvent\n    | where EventID == 4625\n    | where Computer startswith \"vm-win-lab\"\n    | where LogonType in (3, 8, 10)\n    | where isnotempty(TargetUserName)\n    | extend UserKey = tolower(TargetUserName)\n    | distinct TimeGenerated, Computer, UserKey, LogonType, EventRecordId;\nlet windows =\n    failures\n    | project WindowEnd = TimeGenerated, Computer, UserKey;\nfailures\n| join kind=inner windows on Computer, UserKey\n| where TimeGenerated <= WindowEnd and TimeGenerated >= WindowEnd - 10m\n| summarize\n    FailedCount = count(),\n    FirstFailure = min(TimeGenerated),\n    LastFailure = max(TimeGenerated),\n    LogonTypes = make_set(LogonType)\n    by Computer, UserKey, WindowEnd\n| where FailedCount >= 5\n| summarize arg_max(FailedCount, FirstFailure, LastFailure, LogonTypes) by Computer, UserKey\n| extend AccountName = UserKey, HostName = tostring(split(Computer, \".\")[0])\n| project Computer, HostName, AccountName, FailedCount, FirstFailure, LastFailure, LogonTypes",
+        "queryFrequency": "PT5M",
+        "queryPeriod": "P1D",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionEnabled": false,
+        "suppressionDuration": "PT1H",
+        "tactics": [
+          "CredentialAccess"
+        ],
+        "techniques": [
+          "T1110"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "HostName"
+              },
+              {
+                "identifier": "FullName",
+                "columnName": "Computer"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AccountName"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT24H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Host"
+            ],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": []
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2025-09-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/', 'e6fba58b-0efe-5c9c-95e3-c7227a11052a')]",
+      "kind": "Scheduled",
+      "properties": {
+        "displayName": "Lab - Failed logons followed by successful logon",
+        "description": "Personal lab detection: at least 5 failed logons followed by a successful logon for the same account and host within 10 minutes.",
+        "severity": "High",
+        "enabled": true,
+        "query": "// Lab detection 2: at least 5 failed logons followed by a successful logon\n// for the same account on the same host within 10 minutes.\n// MITRE T1078 Valid Accounts.\nlet failures =\n    SecurityEvent\n    | where EventID == 4625\n    | where Computer startswith \"vm-win-lab\"\n    | where LogonType in (3, 8, 10)\n    | where isnotempty(TargetUserName)\n    | extend UserKey = tolower(TargetUserName)\n    | distinct TimeGenerated, Computer, UserKey, EventRecordId\n    | project FailureTime = TimeGenerated, Computer, UserKey;\nlet successes =\n    SecurityEvent\n    | where EventID == 4624\n    | where Computer startswith \"vm-win-lab\"\n    | where LogonType in (2, 3, 8, 10)\n    | where isnotempty(TargetUserName)\n    | extend UserKey = tolower(TargetUserName)\n    | distinct TimeGenerated, Computer, UserKey, LogonType, EventRecordId\n    | project SuccessTime = TimeGenerated, Computer, UserKey, SuccessLogonType = LogonType;\nfailures\n| join kind=inner successes on Computer, UserKey\n| where FailureTime < SuccessTime and FailureTime >= SuccessTime - 10m\n| summarize\n    FailedCount = count(),\n    FirstFailure = min(FailureTime),\n    LastFailure = max(FailureTime)\n    by Computer, UserKey, SuccessTime, SuccessLogonType\n| where FailedCount >= 5\n| summarize arg_min(SuccessTime, FailedCount, FirstFailure, LastFailure, SuccessLogonType) by Computer, UserKey\n| extend AccountName = UserKey, HostName = tostring(split(Computer, \".\")[0])\n| project Computer, HostName, AccountName, FailedCount, FirstFailure, LastFailure, SuccessTime, SuccessLogonType",
+        "queryFrequency": "PT5M",
+        "queryPeriod": "P1D",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionEnabled": false,
+        "suppressionDuration": "PT1H",
+        "tactics": [
+          "InitialAccess",
+          "DefenseEvasion",
+          "Persistence",
+          "PrivilegeEscalation"
+        ],
+        "techniques": [
+          "T1078"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "HostName"
+              },
+              {
+                "identifier": "FullName",
+                "columnName": "Computer"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "AccountName"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT24H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Host"
+            ],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": []
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2025-09-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/', '6e094979-ce64-53b6-a5dd-1f78ebcdbb5e')]",
+      "kind": "Scheduled",
+      "properties": {
+        "displayName": "Lab - User added to local Administrators",
+        "description": "Personal lab detection: Windows Event ID 4732 shows a member added to the local Administrators group.",
+        "severity": "High",
+        "enabled": true,
+        "query": "// Lab detection 3: a member added to the local Administrators group.\n// MITRE T1098 Account Manipulation.\nSecurityEvent\n| where EventID == 4732\n| where Computer startswith \"vm-win-lab\"\n| where TargetSid == \"S-1-5-32-544\" or (isempty(TargetSid) and TargetUserName =~ \"Administrators\")\n| extend HostName = tostring(split(Computer, \".\")[0])\n| project TimeGenerated, Computer, HostName, EventID, TargetUserName, TargetSid,\n          MemberName, MemberSid, SubjectUserName, SubjectDomainName, SubjectUserSid",
+        "queryFrequency": "PT5M",
+        "queryPeriod": "P1D",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionEnabled": false,
+        "suppressionDuration": "PT1H",
+        "tactics": [
+          "Persistence",
+          "PrivilegeEscalation"
+        ],
+        "techniques": [
+          "T1098"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "Host",
+            "fieldMappings": [
+              {
+                "identifier": "HostName",
+                "columnName": "HostName"
+              },
+              {
+                "identifier": "FullName",
+                "columnName": "Computer"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Sid",
+                "columnName": "MemberSid"
+              }
+            ]
+          },
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "SubjectUserName"
+              },
+              {
+                "identifier": "NTDomain",
+                "columnName": "SubjectDomainName"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT24H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Host"
+            ],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": []
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.OperationalInsights/workspaces/providers/alertRules",
+      "apiVersion": "2025-09-01",
+      "name": "[concat(parameters('workspaceName'), '/Microsoft.SecurityInsights/', '49862277-0c00-581d-8e86-f4dd43adc4c1')]",
+      "kind": "Scheduled",
+      "properties": {
+        "displayName": "Lab - NSG rule created or modified",
+        "description": "Personal lab detection (T1562.007): successful creation or modification of vm-win-lab-nsg or one of its security rules.",
+        "severity": "Medium",
+        "enabled": true,
+        "query": "// Lab detection 4: successful creation or modification of an NSG or NSG rule.\n// MITRE T1562.007 Impair Defenses: Disable or Modify Cloud Firewall.\nAzureActivity\n| where ResourceGroup =~ \"rg-sentinel-lab\"\n| where tolower(OperationNameValue) in (\n    \"microsoft.network/networksecuritygroups/securityrules/write\",\n    \"microsoft.network/networksecuritygroups/write\")\n| where tolower(ActivityStatusValue) in (\"succeeded\", \"success\")\n| extend NsgResource = tolower(strcat(_ResourceId, \" \", ResourceId, \" \", tostring(Authorization_d.scope)))\n| where NsgResource contains \"/networksecuritygroups/vm-win-lab-nsg\" or Resource =~ \"vm-win-lab-nsg\"\n| distinct TimeGenerated, OperationNameValue, ActivityStatusValue, Caller, ResourceGroup, NsgResource, CorrelationId",
+        "queryFrequency": "PT5M",
+        "queryPeriod": "P1D",
+        "triggerOperator": "GreaterThan",
+        "triggerThreshold": 0,
+        "suppressionEnabled": false,
+        "suppressionDuration": "PT1H",
+        "tactics": [
+          "DefenseEvasion"
+        ],
+        "techniques": [
+          "T1562"
+        ],
+        "entityMappings": [
+          {
+            "entityType": "Account",
+            "fieldMappings": [
+              {
+                "identifier": "Name",
+                "columnName": "Caller"
+              }
+            ]
+          }
+        ],
+        "eventGroupingSettings": {
+          "aggregationKind": "SingleAlert"
+        },
+        "incidentConfiguration": {
+          "createIncident": true,
+          "groupingConfiguration": {
+            "enabled": true,
+            "reopenClosedIncident": false,
+            "lookbackDuration": "PT24H",
+            "matchingMethod": "Selected",
+            "groupByEntities": [
+              "Account"
+            ],
+            "groupByAlertDetails": [],
+            "groupByCustomDetails": []
+          }
+        }
+      }
+    }
+  ]
+}

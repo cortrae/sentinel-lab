@@ -1,0 +1,9 @@
+// Lab detection 3: a member added to the local Administrators group.
+// MITRE T1098 Account Manipulation.
+SecurityEvent
+| where EventID == 4732
+| where Computer startswith "vm-win-lab"
+| where TargetSid == "S-1-5-32-544" or (isempty(TargetSid) and TargetUserName =~ "Administrators")
+| extend HostName = tostring(split(Computer, ".")[0])
+| project TimeGenerated, Computer, HostName, EventID, TargetUserName, TargetSid,
+          MemberName, MemberSid, SubjectUserName, SubjectDomainName, SubjectUserSid

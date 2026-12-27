@@ -1,0 +1,43 @@
+// Manual verification queries. Run each section separately.
+// Redact subscription IDs, caller identities, and IP addresses before publishing results.
+
+// 1. Azure Activity ingestion
+AzureActivity
+| where TimeGenerated > ago(24h)
+| summarize Events = count(), Latest = max(TimeGenerated)
+
+// 2. VM heartbeat
+Heartbeat
+| where TimeGenerated > ago(1h)
+| where Computer startswith "vm-win-lab"
+| summarize Events = count(), Latest = max(TimeGenerated) by Computer, Category, Version
+
+// 3. Generated Windows events
+SecurityEvent
+| where TimeGenerated > ago(24h)
+| where Computer startswith "vm-win-lab"
+| where EventID in (4624, 4625, 4720, 4732)
+| extend CentralTime = datetime_utc_to_local(TimeGenerated, "America/Chicago")
+| where TargetUserName =~ "labtest"
+    or (EventID == 4732 and TargetSid == "S-1-5-32-544")
+| project CentralTime, TimeGenerated, Computer, EventID, LogonType, LogonTypeName,
+          TargetUserName, TargetSid, MemberName, MemberSid, SubjectUserName, EventRecordId
+| order by TimeGenerated asc
+
+// 4. NSG changes, including deletion of the temporary rule
+AzureActivity
+| where TimeGenerated > ago(24h)
+| where ResourceGroup =~ "rg-sentinel-lab"
+| where OperationNameValue contains "networksecuritygroups"
+| extend CentralTime = datetime_utc_to_local(TimeGenerated, "America/Chicago")
+| project CentralTime, TimeGenerated, OperationNameValue, ActivityStatusValue,
+          Resource, ResourceId, CorrelationId
+| order by TimeGenerated asc
+
+// 5. Sentinel incidents
+SecurityIncident
+| where TimeGenerated > ago(24h)
+| summarize arg_max(TimeGenerated, *) by IncidentNumber
+| project CentralTime = datetime_utc_to_local(CreatedTime, "America/Chicago"),
+          IncidentNumber, Title, Severity, Status, Description
+| order by IncidentNumber asc
